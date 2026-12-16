@@ -11,6 +11,7 @@ from modules import detection, evidence, exploit_match, fingerprint, msf_assist,
 from reporters.json_report import write_report
 
 console = Console()
+__version__ = "1.0.0"
 
 
 def parse_args():
@@ -18,6 +19,7 @@ def parse_args():
         prog="FlareStrike",
         description="Authorized IPv4 fingerprinting and vulnerability triage pipeline.",
     )
+    parser.add_argument("--version", action="version", version=f"FlareStrike {__version__}")
     parser.add_argument("--target", required=True, help="Authorized IPv4 address or bounded IPv4 CIDR")
     parser.add_argument("--confirm-scope", action="store_true", help="Required authorization confirmation flag")
     parser.add_argument("--out-dir", default="outputs", help="Directory for reports and evidence artifacts")

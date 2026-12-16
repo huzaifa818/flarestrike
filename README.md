@@ -1,8 +1,25 @@
 # FlareStrike
 
+[![Tests](https://github.com/huzaifa818/flarestrike/actions/workflows/tests.yml/badge.svg)](https://github.com/huzaifa818/flarestrike/actions/workflows/tests.yml)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 FlareStrike is an operator-controlled IPv4 assessment pipeline for authorized targets. It performs port discovery, service fingerprinting, high/critical Nuclei checks, public exploit-reference matching, manual candidate selection, and JSON reporting.
 
 **FlareStrike does not execute exploits.** Metasploit resource files are generated for manual inspection only. The tool does not capture a live session or prove exploitability automatically.
+
+## Features
+
+- Fail-closed scope: typed authorization, IPv4/CIDR only, 1,024-address cap
+- Masscan port discovery and Nmap service/version fingerprinting
+- Nuclei high/critical checks with intrusive tags excluded
+- Public exploit-reference matching (searchsploit + Metasploit module lookup)
+- Operator gate: you select candidates, RC files are review-only
+- Timestamped JSON reports with evidence records
+
+## Pipeline
+
+`Scope confirm -> Masscan -> Nmap -sV -> Nuclei -> Exploit match -> Operator gate -> RC review file -> JSON report`
 
 ## Requirements
 
@@ -22,6 +39,7 @@ Install external tools with your distribution's package manager and follow each 
 
 ## Run
 
+    python3 flarestrike.py --version
     python3 flarestrike.py --target 192.0.2.10 --confirm-scope
 
 A bounded IPv4 CIDR is also accepted, up to 1,024 addresses:
@@ -49,3 +67,7 @@ Only test systems for which you have explicit written permission. Follow the aut
 Run the offline unit tests (no scanning tools or network access required):
 
     python -m unittest discover -s tests -v
+
+## License
+
+MIT. See [LICENSE](LICENSE). Security policy: [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
