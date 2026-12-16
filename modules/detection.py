@@ -2,8 +2,7 @@
 
 Nuclei is optional: when it is missing or fails, the stage is skipped with
 a clear status instead of stopping the whole pipeline. The returned status
-distinguishes "ran, no findings" from "did not run", so a report never
-implies a check happened when it did not.
+distinguishes "ran, no findings" from "did not run".
 """
 
 import json
@@ -16,7 +15,9 @@ from rich.console import Console
 from rich.markup import escape
 
 console = Console()
-WEB_SERVICES = {"http", "https", "http-proxy", "ssl"}
+# Generic "ssl" identifies TLS, not HTTP. Do not send arbitrary TLS services
+# to Nuclei as though they were web applications.
+WEB_SERVICES = {"http", "https", "http-proxy"}
 
 
 def build_web_targets(target_ip: str, services: list[dict], scope) -> list[str]:
@@ -36,7 +37,7 @@ def build_web_targets(target_ip: str, services: list[dict], scope) -> list[str]:
             continue
         if not 1 <= port <= 65535:
             continue
-        scheme = "https" if port in (443, 8443) or service_name in ("https", "ssl") else "http"
+        scheme = "https" if port in (443, 8443) or service_name == "https" else "http"
         default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
         url = f"{scheme}://{host}" if default_port else f"{scheme}://{host}:{port}"
         targets.add(url)
@@ -49,8 +50,8 @@ def detect(target_ip: str, services: list[dict], scope) -> tuple[list[dict], dic
     targets = build_web_targets(target_ip, services, scope)
     status = {"tool": "nuclei", "ran": False, "targets": targets, "findings": 0, "error": ""}
     if not targets:
-        status["error"] = "No in-scope web services; nuclei skipped."
-        console.print("[dim]No in-scope web services; nuclei skipped.[/dim]")
+        status["error"] = "No in-scope HTTP services; nuclei skipped."
+        console.print("[dim]No in-scope HTTP services; nuclei skipped.[/dim]")
         return [], status
 
     nuclei = find_binary("nuclei")
@@ -62,10 +63,9 @@ def detect(target_ip: str, services: list[dict], scope) -> tuple[list[dict], dic
         console.print(f"[yellow]{escape(status['error'])}[/yellow]")
         return [], status
 
-    console.rule("[bold cyan]PHASE 2 — Vulnerability Detection[/bold cyan]")
-    console.print(f"[yellow]Scanning {len(targets)} in-scope web target(s), high/critical only.[/yellow]")
+    console.rule("[bold cyan]PHASE 2 — VULNERABILITY DETECTION[/bold cyan]")
+    console.print(f"[yellow]Scanning {len(targets)} in-scope HTTP target(s), high/critical only.[/yellow]")
 
-    # Nuclei -list accepts one URL per line; do not join URLs with commas.
     target_file = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -86,6 +86,9 @@ def detect(target_ip: str, services: list[dict], scope) -> tuple[list[dict], dic
                 "-concurrency", "5",
             ],
             timeout=2400,
+            live_output=True,
+            progress_label="Nuclei: checking in-scope web services",
+            show_output=False,
         )
         if rc != 0:
             detail = (err or out).strip()[-800:]
@@ -106,13 +109,11 @@ def detect(target_ip: str, services: list[dict], scope) -> tuple[list[dict], dic
             if matched:
                 host = urlsplit(str(matched)).hostname or str(matched).split(":", 1)[0]
                 if not scope.is_allowed(host):
-                    # Redirect or template noise outside scope: drop the
-                    # record, never report it, do not kill the pipeline.
                     dropped += 1
                     continue
             findings.append(record)
         if dropped:
-            status["error"] = f"Dropped {dropped} nuclei record(s) outside confirmed scope."
+            status["error"] = f"Dropped {dropped} Nuclei record(s) outside confirmed scope."
             console.print(f"[yellow]{escape(status['error'])}[/yellow]")
     finally:
         if target_file is not None:
@@ -122,7 +123,7 @@ def detect(target_ip: str, services: list[dict], scope) -> tuple[list[dict], dic
     status["findings"] = len(findings)
     cves = extract_cves(findings, services)
     console.print(
-        f"[green]Detection completed: {len(findings)} finding(s), "
+        f"[green]Nuclei completed: {len(findings)} finding(s), "
         f"{len(cves)} CVE reference(s).[/green]"
     )
     return findings, status

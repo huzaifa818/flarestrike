@@ -1,24 +1,46 @@
 """Authorized IPv4 port discovery and service fingerprinting.
 
-Discovery strategy, in order:
-1. masscan (all TCP ports) when installed, then per-host Nmap -sV.
-2. Nmap connect scan fallback when masscan is missing or fails (common on
-   mobile NetHunter, where masscan is often absent and raw sockets may be
-   restricted). Single host: all ports. CIDR: top 1000 ports, and the
-   report says so, so coverage is never overstated.
-
-Only nmap is required. A missing masscan never stops the pipeline.
+Masscan is preferred when raw-packet privileges are available. Otherwise
+Nmap connect scanning is used. Scanner output is streamed to the terminal
+while XML is saved separately for reliable parsing.
 """
 
 import ipaddress
+import os
+import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from pathlib import Path
 
 from core.runner import INSTALL_HINTS, find_binary, run
 from rich.console import Console
 from rich.markup import escape
 
 console = Console()
+
+
+def sys_platform_linux() -> bool:
+    return os.name == "posix" and Path("/proc/self/status").exists()
+
+
+def has_raw_socket_privileges() -> bool:
+    """Check root or Linux CAP_NET_RAW, allowing non-root file capabilities."""
+    if not sys_platform_linux():
+        return True
+    try:
+        if os.geteuid() == 0:
+            return True
+    except AttributeError:
+        return True
+    try:
+        with open("/proc/self/status", "r", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("CapEff:"):
+                    effective = int(line.split(":", 1)[1].strip(), 16)
+                    return bool(effective & (1 << 13))
+    except (OSError, ValueError):
+        pass
+    return False
 
 
 def parse_masscan_list(text: str) -> dict[str, list[int]]:
@@ -73,8 +95,6 @@ def parse_nmap_xml(xml_text: str, scope=None) -> list[dict]:
             if not 1 <= port <= 65535:
                 continue
             service_node = port_node.find("service")
-            # ElementTree elements without children can be falsey. Use an
-            # explicit None check or valid Nmap service attributes disappear.
             service = service_node if service_node is not None else {}
             services.append(
                 {
@@ -101,35 +121,61 @@ def _result(target, services, discovery, warnings, hosts=None, ports=None):
     }
 
 
+def _run_nmap_xml(command: list[str], timeout: int, progress_label: str):
+    """Keep human-readable Nmap progress in the terminal and XML in a temp file."""
+    fd, xml_name = tempfile.mkstemp(prefix="flarestrike-nmap-", suffix=".xml")
+    os.close(fd)
+    xml_path = Path(xml_name)
+    try:
+        command = list(command)
+        output_index = command.index("-oX")
+        command[output_index + 1] = str(xml_path)
+        rc, interactive, stderr = run(
+            command,
+            timeout=timeout,
+            live_output=True,
+            progress_label=progress_label,
+        )
+        try:
+            xml_text = xml_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            xml_text = ""
+        return rc, xml_text or interactive, stderr
+    finally:
+        xml_path.unlink(missing_ok=True)
+
+
 def _nmap_fallback(nmap: str, target_ip: str, scope, warnings: list[str]) -> dict:
     """Discovery + fingerprinting with one Nmap connect scan (no root needed)."""
     single_host = scope.network.num_addresses == 1
     if single_host:
         port_args = ["-p-"]
         discovery = "nmap-connect-all-ports"
-        console.print("[yellow]Running Nmap connect scan (all TCP ports) + -sV...[/yellow]")
+        label = "Nmap connect scan: all TCP ports"
+        console.print("[yellow]Nmap fallback: scanning all TCP ports on one host.[/yellow]")
     else:
         port_args = ["--top-ports", "1000"]
         discovery = "nmap-connect-top-1000"
+        label = "Nmap connect scan: top 1000 TCP ports per host"
         warnings.append(
-            "masscan unavailable for a CIDR target: Nmap checked the top 1000 "
+            "Masscan unavailable for a CIDR target: Nmap checked the top 1000 "
             "TCP ports per host, not all 65535."
         )
-        console.print("[yellow]Running Nmap connect scan (top 1000 TCP ports) + -sV...[/yellow]")
+        console.print("[yellow]Nmap fallback: scanning the top 1000 TCP ports per host.[/yellow]")
 
-    # -sC is intentionally omitted: default NSE scripts can do more than
-    # simple version detection.
-    rc, nmap_xml, nmap_err = run(
-        [nmap, "-Pn", "-sT", "-sV", "--open", "-T4", *port_args,
-         "-oX", "-", "--", scope.network.with_prefixlen],
-        timeout=1800,
-    )
+    console.print("[dim]Nmap prints live progress every 10 seconds. Press Ctrl+C to stop.[/dim]")
+    command = [
+        nmap, "-Pn", "-sT", "-sV", "--open", "-T4",
+        *port_args, "-v", "--stats-every", "10s",
+        "-oX", "-", "--", scope.network.with_prefixlen,
+    ]
+    rc, nmap_xml, nmap_err = _run_nmap_xml(command, 1800, label)
     if rc != 0:
         detail = (nmap_err or nmap_xml).strip()[-1200:]
         raise RuntimeError(f"nmap failed with exit code {rc}. {detail}")
 
     services = parse_nmap_xml(nmap_xml, scope=scope)
-    console.print(f"[green]Fingerprinting completed: {len(services)} open service(s).[/green]")
+    console.print(f"[green]Nmap completed: {len(services)} open service(s).[/green]")
     return _result(target_ip, services, discovery, warnings)
 
 
@@ -141,31 +187,45 @@ def scan(target_ip: str, scope) -> dict:
         raise RuntimeError(
             f"Required tool not found: nmap. Install it with: {INSTALL_HINTS['nmap']}"
         )
+
     masscan = find_binary("masscan")
     warnings: list[str] = []
 
-    console.rule("[bold cyan]PHASE 1 — Fingerprint[/bold cyan]")
-
+    console.rule("[bold cyan]PHASE 1 — FINGERPRINT[/bold cyan]")
     if not masscan:
         message = (
-            "masscan not found; using Nmap fallback instead. "
-            f"For faster all-port discovery install it with: {INSTALL_HINTS['masscan']}"
+            "Masscan not found; using Nmap fallback. "
+            f"Install it for faster full-port discovery: {INSTALL_HINTS['masscan']}"
         )
         warnings.append(message)
         console.print(f"[yellow]{escape(message)}[/yellow]")
         return _nmap_fallback(nmap, target_ip, scope, warnings)
 
-    console.print("[yellow]Running masscan TCP port discovery...[/yellow]")
+    if not has_raw_socket_privileges():
+        message = (
+            "Masscan skipped: this process has no CAP_NET_RAW privilege. "
+            "Run with sudo for Masscan, or continue with the Nmap connect fallback."
+        )
+        warnings.append(message)
+        console.print(f"[yellow]{escape(message)}[/yellow]")
+        return _nmap_fallback(nmap, target_ip, scope, warnings)
+
+    console.print("[yellow]Masscan: discovering TCP ports at 1,000 packets/second...[/yellow]")
     rc, out, err = run(
-        [masscan, scope.network.with_prefixlen, "-p1-65535",
-         "--rate=1000", "--wait=3", "-oL", "-"],
+        [
+            masscan, scope.network.with_prefixlen,
+            "-p1-65535", "--rate=1000", "--wait=3",
+            "-oL", "-", "--output-flush",
+        ],
         timeout=900,
+        live_output=True,
+        progress_label="Masscan: scanning TCP ports",
     )
     if rc != 0:
         detail = (err or out).strip()[-400:]
         message = (
-            f"masscan failed with exit code {rc} (raw sockets often need sudo); "
-            f"using Nmap fallback instead. {detail}"
+            f"Masscan failed with exit code {rc}; switching to Nmap connect scan. "
+            f"{detail}"
         )
         warnings.append(message)
         console.print(f"[yellow]{escape(message)}[/yellow]")
@@ -176,31 +236,30 @@ def scan(target_ip: str, scope) -> dict:
         scope.assert_allowed(host)
 
     if not discovered:
-        # masscan can silently return nothing without raw-socket permission.
-        # Verify with Nmap for small scopes instead of reporting a false
-        # "no open ports".
         if scope.network.num_addresses <= 16:
-            message = "masscan returned no open ports; verifying with Nmap fallback."
+            message = "Masscan returned no open ports; verifying with Nmap fallback."
             warnings.append(message)
             console.print(f"[yellow]{escape(message)}[/yellow]")
             return _nmap_fallback(nmap, target_ip, scope, warnings)
-        console.print("[yellow]No open TCP ports were returned by masscan.[/yellow]")
+        console.print("[yellow]Masscan finished: no open TCP ports were returned.[/yellow]")
         return _result(target_ip, [], "masscan", warnings, hosts=[], ports=[])
 
     console.print(
-        f"[green]Discovered {sum(map(len, discovered.values()))} open port(s) "
+        f"[green]Masscan discovered {sum(map(len, discovered.values()))} open port(s) "
         f"across {len(discovered)} in-scope host(s).[/green]"
     )
 
-    # Fingerprint each host with only its own discovered ports.
-    console.print("[yellow]Running Nmap service/version detection (-sV only)...[/yellow]")
     services: list[dict] = []
     failures: list[str] = []
-    for host, host_ports in discovered.items():
-        rc, nmap_xml, nmap_err = run(
-            [nmap, "-Pn", "-sV", "-p", ",".join(map(str, host_ports)),
-             "-oX", "-", "--", host],
-            timeout=1800,
+    for index, (host, host_ports) in enumerate(discovered.items(), 1):
+        console.rule(f"[bold cyan]NMAP FINGERPRINT {index}/{len(discovered)}: {host}[/bold cyan]")
+        command = [
+            nmap, "-Pn", "-sV", "--open", "-v", "--stats-every", "10s",
+            "-p", ",".join(map(str, host_ports)),
+            "-oX", "-", "--", host,
+        ]
+        rc, nmap_xml, nmap_err = _run_nmap_xml(
+            command, 1800, f"Nmap service detection: {host}"
         )
         if rc != 0:
             detail = (nmap_err or nmap_xml).strip()[-400:]
@@ -209,7 +268,7 @@ def scan(target_ip: str, scope) -> dict:
         services.extend(parse_nmap_xml(nmap_xml, scope=scope))
 
     if failures and not services:
-        raise RuntimeError("nmap service detection failed for every host. " + " ".join(failures))
+        raise RuntimeError("Nmap service detection failed for every host. " + " ".join(failures))
     for failure in failures:
         warnings.append(failure)
         console.print(f"[yellow]{escape(failure)}[/yellow]")
@@ -217,6 +276,6 @@ def scan(target_ip: str, scope) -> dict:
     ports = sorted({port for host_ports in discovered.values() for port in host_ports})
     console.print(f"[green]Fingerprinting completed: {len(services)} open service(s).[/green]")
     return _result(
-        target_ip, services, "masscan+nmap", warnings,
-        hosts=list(discovered), ports=ports,
+        target_ip, services, "masscan+nmap",
+        warnings, hosts=list(discovered), ports=ports,
     )
