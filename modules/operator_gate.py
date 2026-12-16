@@ -1,6 +1,7 @@
 """Interactive operator review gate for candidate references."""
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 console = Console()
@@ -19,10 +20,16 @@ def present_and_select(matches: list[dict], input_fn=None) -> list[dict]:
     for index, match in enumerate(matches, 1):
         ident = match.get("module") or match.get("path") or "?"
         label = match.get("cve") or match.get("title") or ""
+        # Escape target-derived text: brackets in titles must not be parsed
+        # as Rich markup (that used to crash the gate).
         table.add_row(
-            str(index), match.get("source", ""), match.get("host") or "-",
-            str(match.get("port", "")), match.get("service", ""),
-            str(ident)[:45], str(label)[:45],
+            str(index),
+            escape(str(match.get("source", ""))),
+            escape(str(match.get("host") or "-")),
+            str(match.get("port", "")),
+            escape(str(match.get("service", ""))),
+            escape(str(ident)[:45]),
+            escape(str(label)[:45]),
         )
     console.print(table)
     console.print(
@@ -33,7 +40,7 @@ def present_and_select(matches: list[dict], input_fn=None) -> list[dict]:
     read = input_fn or input
     try:
         answer = read(">>> ").strip().lower()
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         console.print("[yellow]No selection received; skipping RC generation.[/yellow]")
         return []
     if answer in ("", "none", "n", "no"):

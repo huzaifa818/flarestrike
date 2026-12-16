@@ -1,12 +1,19 @@
-"""Nuclei detection using an explicit, scope-checked target list."""
+"""Nuclei detection using an explicit, scope-checked target list.
+
+Nuclei is optional: when it is missing or fails, the stage is skipped with
+a clear status instead of stopping the whole pipeline. The returned status
+distinguishes "ran, no findings" from "did not run", so a report never
+implies a check happened when it did not.
+"""
 
 import json
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from core.runner import require_binary, run
+from core.runner import INSTALL_HINTS, find_binary, run
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 WEB_SERVICES = {"http", "https", "http-proxy", "ssl"}
@@ -36,14 +43,25 @@ def build_web_targets(target_ip: str, services: list[dict], scope) -> list[str]:
     return sorted(targets)
 
 
-def detect(target_ip: str, services: list[dict], scope) -> list[dict]:
+def detect(target_ip: str, services: list[dict], scope) -> tuple[list[dict], dict]:
+    """Run Nuclei when possible. Returns (findings, stage_status)."""
     scope.assert_allowed(target_ip)
     targets = build_web_targets(target_ip, services, scope)
+    status = {"tool": "nuclei", "ran": False, "targets": targets, "findings": 0, "error": ""}
     if not targets:
+        status["error"] = "No in-scope web services; nuclei skipped."
         console.print("[dim]No in-scope web services; nuclei skipped.[/dim]")
-        return []
+        return [], status
 
-    nuclei = require_binary("nuclei")
+    nuclei = find_binary("nuclei")
+    if not nuclei:
+        status["error"] = (
+            "nuclei not found; vulnerability detection skipped. "
+            f"Install it with: {INSTALL_HINTS['nuclei']}"
+        )
+        console.print(f"[yellow]{escape(status['error'])}[/yellow]")
+        return [], status
+
     console.rule("[bold cyan]PHASE 2 — Vulnerability Detection[/bold cyan]")
     console.print(f"[yellow]Scanning {len(targets)} in-scope web target(s), high/critical only.[/yellow]")
 
@@ -70,31 +88,44 @@ def detect(target_ip: str, services: list[dict], scope) -> list[dict]:
             timeout=2400,
         )
         if rc != 0:
-            detail = (err or out).strip()[-1200:]
-            raise RuntimeError(f"nuclei failed with exit code {rc}. {detail}")
+            detail = (err or out).strip()[-800:]
+            status["error"] = f"nuclei failed with exit code {rc}; detection skipped. {detail}"
+            console.print(f"[yellow]{escape(status['error'])}[/yellow]")
+            return [], status
 
         findings = []
+        dropped = 0
         for line in out.splitlines():
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(record, dict):
-                matched = record.get("matched-at") or record.get("host")
-                if matched:
-                    host = urlsplit(matched).hostname or matched.split(":", 1)[0]
-                    scope.assert_allowed(host)
-                findings.append(record)
+            if not isinstance(record, dict):
+                continue
+            matched = record.get("matched-at") or record.get("host")
+            if matched:
+                host = urlsplit(str(matched)).hostname or str(matched).split(":", 1)[0]
+                if not scope.is_allowed(host):
+                    # Redirect or template noise outside scope: drop the
+                    # record, never report it, do not kill the pipeline.
+                    dropped += 1
+                    continue
+            findings.append(record)
+        if dropped:
+            status["error"] = f"Dropped {dropped} nuclei record(s) outside confirmed scope."
+            console.print(f"[yellow]{escape(status['error'])}[/yellow]")
     finally:
         if target_file is not None:
             target_file.unlink(missing_ok=True)
 
+    status["ran"] = True
+    status["findings"] = len(findings)
     cves = extract_cves(findings, services)
     console.print(
         f"[green]Detection completed: {len(findings)} finding(s), "
         f"{len(cves)} CVE reference(s).[/green]"
     )
-    return findings
+    return findings, status
 
 
 def extract_cves(findings: list[dict], services: list[dict]) -> list[dict]:
@@ -103,7 +134,11 @@ def extract_cves(findings: list[dict], services: list[dict]) -> list[dict]:
     seen: set[str] = set()
     for finding in findings:
         info = finding.get("info") or {}
+        if not isinstance(info, dict):
+            continue
         classification = info.get("classification") or {}
+        if not isinstance(classification, dict):
+            continue
         values = classification.get("cve-id") or []
         if isinstance(values, str):
             values = [values]

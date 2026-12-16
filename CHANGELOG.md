@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 - 2026-12-16
+
+- Short `-t` flag for `--target`; scope confirmation is now a simple `y`/`Y`.
+- Self-update: `--update` (or `update`), with local-change backup.
+- masscan is optional: missing/failing masscan falls back to an Nmap connect
+  scan (all ports for one host, top 1000 for CIDR, stated in the report).
+- nuclei, searchsploit and msfconsole are optional stages; a missing tool
+  skips only its stage and the report records that it did not run.
+- Fixes: per-host fingerprinting with only that host's ports, RC files point
+  at the specific host (never a whole network), exploit queries are cached
+  and dash-led terms dropped, Rich markup in titles no longer crashes the
+  operator gate, timeouts kill the whole process group, and a scan with no
+  open services still writes a report.
+- Test suite expanded to 38 offline tests.
+
 ## 1.0.0 - 2026-12-16
 
 - Initial professional release set: scoped IPv4/CIDR fingerprinting pipeline.

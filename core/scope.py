@@ -39,7 +39,14 @@ class Scope:
     def network(self) -> ipaddress.IPv4Network:
         return self._network
 
-    def confirm(self) -> bool:
+    @property
+    def target(self) -> str:
+        """Canonical target text: plain IP for one host, CIDR otherwise."""
+        if self.network.num_addresses == 1:
+            return str(self.network.network_address)
+        return self.network.with_prefixlen
+
+    def confirm(self, input_fn=None) -> bool:
         """Ask the operator to confirm written authorization for this scope."""
         if self.confirmed:
             return True
@@ -48,15 +55,16 @@ class Scope:
             f"Target: [cyan]{self.network.with_prefixlen}[/cyan]\n"
             f"Addresses in scope: [cyan]{self.network.num_addresses}[/cyan]\n"
             "Do you have written authorization to test this target?\n"
-            "Type exactly [green]YES-I-HAVE-AUTHORIZATION[/green] to continue: ",
+            "Type [green]y[/green] to continue \\[y/N]: ",
             end="",
         )
+        read = input_fn or input
         try:
-            answer = input().strip()
-        except EOFError:
+            answer = read().strip().lower()
+        except (EOFError, KeyboardInterrupt):
             console.print("\n[red]No interactive confirmation received. Aborting.[/red]")
             return False
-        if answer != "YES-I-HAVE-AUTHORIZATION":
+        if answer not in ("y", "yes"):
             console.print("[red]Authorization not confirmed. Aborting.[/red]")
             return False
         self.confirmed = True

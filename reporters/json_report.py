@@ -16,6 +16,8 @@ def write_report(
     out_dir: str = "outputs",
     evidence_files: list | None = None,
     scope_confirmed: bool = False,
+    stages: dict | None = None,
+    version: str = "",
 ) -> str:
     output_dir = Path(out_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -25,9 +27,13 @@ def write_report(
     safe_target = re.sub(r"[^A-Za-z0-9_.-]+", "_", target_ip)
     report = {
         "tool": "FlareStrike",
+        "version": version,
         "generated_at": now.isoformat().replace("+00:00", "Z"),
         "target": target_ip,
         "scope_confirmed": bool(scope_confirmed),
+        # Per-stage status: a skipped stage (missing tool) is recorded as
+        # not run, so zero findings never implies a check that did not happen.
+        "stages": stages or {},
         "fingerprint": fingerprint,
         "nuclei_findings": findings,
         "exploit_matches": matches,
