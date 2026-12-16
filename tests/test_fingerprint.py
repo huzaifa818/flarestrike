@@ -30,7 +30,7 @@ invalid line
     def test_nmap_parser_keeps_open_filtered_state(self):
         xml = """<nmaprun><host><address addr="192.0.2.10" addrtype="ipv4"/>
 <ports><port protocol="tcp" portid="2087"><state state="open|filtered"/>
-<service name="ssl/http" product="nginx"/></port></ports></host></nmaprun>"""
+<service name="http" tunnel="ssl" product="nginx"/></port></ports></host></nmaprun>"""
         services = parse_nmap_xml(xml)
         self.assertEqual(services[0]["state"], "open|filtered")
         self.assertEqual(services[0]["service"], "ssl/http")

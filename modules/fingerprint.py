@@ -96,12 +96,15 @@ def parse_nmap_xml(xml_text: str, scope=None) -> list[dict]:
                 continue
             service_node = port_node.find("service")
             service = service_node if service_node is not None else {}
+            service_name = service.get("name", "unknown")
+            if service.get("tunnel") == "ssl" and service_name == "http":
+                service_name = "ssl/http"
             services.append(
                 {
                     "host": address,
                     "port": port,
                     "protocol": port_node.get("protocol", "tcp"),
-                    "service": service.get("name", "unknown"),
+                    "service": service_name,
                     "state": state.get("state", "open"),
                     "product": service.get("product", ""),
                     "version": service.get("version", ""),
