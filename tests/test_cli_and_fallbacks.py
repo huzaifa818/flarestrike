@@ -74,21 +74,23 @@ class FingerprintFallbackTests(unittest.TestCase):
         self.assertIn("-p-", cmd)
         self.assertEqual(result["discovery"], "nmap-connect-all-ports")
         self.assertEqual(len(result["services"]), 1)
-        self.assertTrue(any("masscan not found" in w for w in result["warnings"]))
+        self.assertTrue(any("Masscan not found" in w for w in result["warnings"]))
 
     def test_masscan_failure_falls_back_to_nmap(self):
         scope = confirmed_scope()
         runs = [(1, "", "masscan: permission denied"), (0, NMAP_XML, "")]
-        with patch.object(fingerprint, "find_binary", side_effect=lambda name: f"/usr/bin/{name}"), \
+        with patch.object(fingerprint, "has_raw_socket_privileges", return_value=True), \
+             patch.object(fingerprint, "find_binary", side_effect=lambda name: f"/usr/bin/{name}"), \
              patch.object(fingerprint, "run", side_effect=runs):
             result = fingerprint.scan("192.0.2.10", scope)
         self.assertEqual(len(result["services"]), 1)
-        self.assertTrue(any("masscan failed" in w for w in result["warnings"]))
+        self.assertTrue(any("Masscan failed" in w for w in result["warnings"]))
 
     def test_masscan_empty_small_scope_verified_by_nmap(self):
         scope = confirmed_scope()
         runs = [(0, "", ""), (0, NMAP_XML, "")]
-        with patch.object(fingerprint, "find_binary", side_effect=lambda name: f"/usr/bin/{name}"), \
+        with patch.object(fingerprint, "has_raw_socket_privileges", return_value=True), \
+             patch.object(fingerprint, "find_binary", side_effect=lambda name: f"/usr/bin/{name}"), \
              patch.object(fingerprint, "run", side_effect=runs):
             result = fingerprint.scan("192.0.2.10", scope)
         self.assertEqual(len(result["services"]), 1)
@@ -155,10 +157,10 @@ class OptionalStageTests(unittest.TestCase):
                           side_effect=lambda name: "/usr/bin/searchsploit" if name == "searchsploit" else None), \
              patch.object(exploit_match, "run", return_value=(0, payload, "")) as mocked:
             matches, status = exploit_match.match_exploits(services)
-        self.assertEqual(mocked.call_count, 1)  # same query searched once
+        self.assertEqual(mocked.call_count, 1)
         cmd = mocked.call_args.args[0]
         self.assertNotIn("-oProxyCommand", cmd)
-        self.assertEqual(len(matches), 2)  # one per host
+        self.assertEqual(len(matches), 2)
         self.assertTrue(status["ran"])
 
 
