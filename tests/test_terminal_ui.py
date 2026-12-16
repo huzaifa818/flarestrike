@@ -98,7 +98,7 @@ class FingerprintLiveTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 1)
         self.assertTrue(any("CAP_NET_RAW" in item for item in result["warnings"]))
 
-    def test_masscan_uses_output_flush_and_live_output(self):
+    def test_masscan_live_output_without_invalid_output_flush_flag(self):
         scope = Scope("192.0.2.10")
         scope.confirmed = True
         masscan_output = "open tcp 443 192.0.2.10 1700000000\n"
@@ -117,7 +117,10 @@ class FingerprintLiveTests(unittest.TestCase):
             result = fingerprint.scan("192.0.2.10", scope)
 
         masscan_call = mocked.call_args_list[0]
-        self.assertIn("--output-flush", masscan_call.args[0])
+        self.assertNotIn("--output-flush", masscan_call.args[0])
+        nmap_command = mocked.call_args_list[1].args[0]
+        self.assertIn("-sT", nmap_command)
+        self.assertNotIn("--open", nmap_command)
         self.assertTrue(masscan_call.kwargs["live_output"])
         self.assertEqual(result["services"][0]["port"], 443)
 
@@ -145,10 +148,11 @@ class NucleiTargetTests(unittest.TestCase):
         services = [
             {"host": "192.0.2.10", "port": 443, "service": "ssl"},
             {"host": "192.0.2.10", "port": 8443, "service": "https"},
+            {"host": "192.0.2.10", "port": 2087, "service": "ssl/http"},
             {"host": "192.0.2.10", "port": 22, "service": "ssh"},
         ]
         targets = detection.build_web_targets("192.0.2.0/24", services, scope)
-        self.assertEqual(targets, ["https://192.0.2.10:8443"])
+        self.assertEqual(targets, ["https://192.0.2.10:2087", "https://192.0.2.10:8443"])
 
     def test_nuclei_uses_terminal_spinner_without_printing_raw_json(self):
         scope = Scope("192.0.2.10")

@@ -17,7 +17,7 @@ from rich.markup import escape
 console = Console()
 # Generic "ssl" identifies TLS, not HTTP. Do not send arbitrary TLS services
 # to Nuclei as though they were web applications.
-WEB_SERVICES = {"http", "https", "http-proxy"}
+WEB_SERVICES = {"http", "https", "http-proxy", "https-alt", "ssl/http", "ssl/https"}
 
 
 def build_web_targets(target_ip: str, services: list[dict], scope) -> list[str]:
@@ -37,7 +37,7 @@ def build_web_targets(target_ip: str, services: list[dict], scope) -> list[str]:
             continue
         if not 1 <= port <= 65535:
             continue
-        scheme = "https" if port in (443, 8443) or service_name == "https" else "http"
+        scheme = "https" if port in (443, 8443) or service_name in ("https", "https-alt", "ssl/http", "ssl/https") else "http"
         default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
         url = f"{scheme}://{host}" if default_port else f"{scheme}://{host}:{port}"
         targets.add(url)

@@ -84,7 +84,7 @@ def parse_nmap_xml(xml_text: str, scope=None) -> list[dict]:
 
         for port_node in host.findall("ports/port"):
             state = port_node.find("state")
-            if state is None or state.get("state") != "open":
+            if state is None or state.get("state") not in ("open", "open|filtered"):
                 continue
             if port_node.get("protocol") != "tcp":
                 continue
@@ -102,6 +102,7 @@ def parse_nmap_xml(xml_text: str, scope=None) -> list[dict]:
                     "port": port,
                     "protocol": port_node.get("protocol", "tcp"),
                     "service": service.get("name", "unknown"),
+                    "state": state.get("state", "open"),
                     "product": service.get("product", ""),
                     "version": service.get("version", ""),
                     "extrainfo": service.get("extrainfo", ""),
@@ -165,7 +166,7 @@ def _nmap_fallback(nmap: str, target_ip: str, scope, warnings: list[str]) -> dic
 
     console.print("[dim]Nmap prints live progress every 10 seconds. Press Ctrl+C to stop.[/dim]")
     command = [
-        nmap, "-Pn", "-sT", "-sV", "--open", "-T4",
+        nmap, "-Pn", "-sT", "-sV", "-T4",
         *port_args, "-v", "--stats-every", "10s",
         "-oX", "-", "--", scope.network.with_prefixlen,
     ]
@@ -215,7 +216,7 @@ def scan(target_ip: str, scope) -> dict:
         [
             masscan, scope.network.with_prefixlen,
             "-p1-65535", "--rate=1000", "--wait=3",
-            "-oL", "-", "--output-flush",
+            "-oL", "-",
         ],
         timeout=900,
         live_output=True,
@@ -254,7 +255,7 @@ def scan(target_ip: str, scope) -> dict:
     for index, (host, host_ports) in enumerate(discovered.items(), 1):
         console.rule(f"[bold cyan]NMAP FINGERPRINT {index}/{len(discovered)}: {host}[/bold cyan]")
         command = [
-            nmap, "-Pn", "-sV", "--open", "-v", "--stats-every", "10s",
+            nmap, "-Pn", "-sT", "-sV", "-v", "--stats-every", "10s",
             "-p", ",".join(map(str, host_ports)),
             "-oX", "-", "--", host,
         ]
@@ -265,7 +266,18 @@ def scan(target_ip: str, scope) -> dict:
             detail = (nmap_err or nmap_xml).strip()[-400:]
             failures.append(f"nmap -sV failed for {host} (exit {rc}). {detail}")
             continue
-        services.extend(parse_nmap_xml(nmap_xml, scope=scope))
+        host_services = parse_nmap_xml(nmap_xml, scope=scope)
+        services.extend(host_services)
+        found_ports = {item["port"] for item in host_services}
+        missing_ports = [port for port in host_ports if port not in found_ports]
+        if missing_ports:
+            message = (
+                f"Nmap connect scan did not confirm Masscan port(s) "
+                f"{','.join(map(str, missing_ports))} on {host}; "
+                "they may be filtered or rate-limited, not proven closed."
+            )
+            warnings.append(message)
+            console.print(f"[yellow]{escape(message)}[/yellow]")
 
     if failures and not services:
         raise RuntimeError("Nmap service detection failed for every host. " + " ".join(failures))

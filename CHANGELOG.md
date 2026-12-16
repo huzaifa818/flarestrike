@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed Masscan-to-Nmap fingerprinting returning 0 services: Nmap now uses
+  a TCP connect scan (`-sT`) for Masscan-discovered ports, the invalid
+  Masscan `--output-flush` flag was removed, and `ssl/http` services are
+  recognised as HTTPS web targets.
+
 - Replaced `--out-dir` with `-o/--output filename.pdf`: the scan report is
   saved as a PDF at the exact requested path. Without `-o`, no report file
   is written and results stay in the terminal.
