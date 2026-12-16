@@ -10,7 +10,7 @@ FlareStrike is an operator-controlled IPv4 assessment pipeline for authorized ta
 
 ## Features
 
-- Fail-closed scope: \`--confirm-scope\` plus a typed \`y\` confirmation, IPv4/CIDR only, 1,024-address cap
+- Fail-closed scope: `--confirm-scope` plus a typed `y` confirmation, IPv4/CIDR only, 1,024-address cap
 - Masscan port discovery and Nmap service/version fingerprinting
 - **Live terminal output:** FlareStrike banner, phase headings, command output, elapsed-time indicators, and a final scan summary
 - **Nmap progress:** interactive output and periodic scan statistics are shown while Nmap is running
@@ -20,11 +20,11 @@ FlareStrike is an operator-controlled IPv4 assessment pipeline for authorized ta
 - Public exploit-reference matching (searchsploit + Metasploit module lookup), each unique service searched once
 - Operator gate: you select candidates, RC files are review-only and point at the specific host
 - Timestamped JSON reports with per-stage status and evidence records
-- Self-update: \`--update\`
+- Self-update: `--update`
 
 ## Pipeline
 
-\`Scope confirm (y) -> Masscan (or Nmap fallback) -> Nmap -sV -> Nuclei -> Exploit match -> Operator gate -> RC review file -> JSON report\`
+`Scope confirm (y) -> Masscan (or Nmap fallback) -> Nmap -sV -> Nuclei -> Exploit match -> Operator gate -> RC review file -> JSON report`
 
 ## Requirements
 
@@ -56,19 +56,19 @@ A bounded IPv4 CIDR is also accepted, up to 1,024 addresses:
 
     python3 flarestrike.py -t 192.0.2.0/28 --confirm-scope
 
-\`--target\` works too; \`-t\` is the short form. After \`--confirm-scope\`, the program shows the exact target and asks you to type \`y\` (or \`Y\`) to confirm you have written authorization. Anything else aborts. Hostnames and IPv6 targets are rejected. Large networks are rejected rather than partially added to scope.
+`--target` works too; `-t` is the short form. After `--confirm-scope`, the program shows the exact target and asks you to type `y` (or `Y`) to confirm you have written authorization. Anything else aborts. Hostnames and IPv6 targets are rejected. Large networks are rejected rather than partially added to scope.
 
 ## Terminal output
 
 The banner and scan summary are printed automatically when you run FlareStrike. Masscan open-port records are streamed as they are flushed. Nmap uses its human-readable interactive output and prints periodic timing statistics every 10 seconds. Nuclei and SearchSploit keep their machine-readable JSON out of the terminal; a live elapsed-time spinner is shown, followed by a readable result summary.
 
-You do not need a second command to view progress or the final report path. Press \`Ctrl+C\` to stop an active scan; FlareStrike handles the interrupt and exits without claiming the scan completed.
+You do not need a second command to view progress or the final report path. Press `Ctrl+C` to stop an active scan; FlareStrike handles the interrupt and exits without claiming the scan completed.
 
 ## Update
 
     python3 flarestrike.py --update
 
-(\`python3 flarestrike.py update\` also works.) In a git checkout, local changes are stashed first as a recoverable backup, then the latest main branch is pulled. In a plain ZIP folder, the latest archive is downloaded from GitHub and differing files are backed up before being replaced. Your \`outputs/\` and virtual environments are never touched.
+(`python3 flarestrike.py update` also works.) In a git checkout, local changes are stashed first as a recoverable backup, then the latest main branch is pulled. In a plain ZIP folder, the latest archive is downloaded from GitHub and differing files are backed up before being replaced. Your `outputs/` and virtual environments are never touched.
 
 ## Output
 
