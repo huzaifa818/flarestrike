@@ -1,62 +1,90 @@
-"""
-FlareStrike scope controller.
-`--confirm-scope` flag ke bina tool start nahi hoga.
-Har active action is controller se guzarti hai.
-"""
+"""Fail-closed IPv4 scope controller for FlareStrike."""
+
 import ipaddress
-import socket
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Union
+
 from rich.console import Console
 
 console = Console()
+MAX_SCOPE_ADDRESSES = 1024
+Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
+
 
 @dataclass
 class Scope:
+    """An explicitly confirmed IPv4 address or bounded IPv4 network."""
+
     target_ip: str
     confirmed: bool = False
-    allowed: set = field(default_factory=set)
+    max_addresses: int = MAX_SCOPE_ADDRESSES
+    _network: Network = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        try:
+            network = ipaddress.ip_network(self.target_ip.strip(), strict=False)
+        except (AttributeError, ValueError) as exc:
+            raise ValueError("Target must be a valid IPv4 address or CIDR network.") from exc
+        if not isinstance(network, ipaddress.IPv4Network):
+            raise ValueError("Only IPv4 targets are currently supported.")
+        if network.num_addresses > self.max_addresses:
+            raise ValueError(
+                f"Scope contains {network.num_addresses} addresses; the maximum is "
+                f"{self.max_addresses}. Split the range into smaller, explicitly "
+                "authorized networks."
+            )
+        self._network = network
+
+    @property
+    def network(self) -> ipaddress.IPv4Network:
+        return self._network
 
     def confirm(self) -> bool:
+        """Ask the operator to confirm written authorization for this scope."""
         if self.confirmed:
             return True
         console.print(
             f"\n[bold yellow]SCOPE CONFIRMATION[/bold yellow]\n"
-            f"Target IP: [cyan]{self.target_ip}[/cyan]\n"
-            f"Kya tumhare paas is target par testing ki [bold]written authorization[/bold] hai?\n"
-            f"Type exactly [green]YES-I-HAVE-AUTHORIZATION[/green] to continue: ",
-            end=""
+            f"Target: [cyan]{self.network.with_prefixlen}[/cyan]\n"
+            f"Addresses in scope: [cyan]{self.network.num_addresses}[/cyan]\n"
+            "Do you have written authorization to test this target?\n"
+            "Type exactly [green]YES-I-HAVE-AUTHORIZATION[/green] to continue: ",
+            end="",
         )
-        answer = input().strip()
-        if answer == "YES-I-HAVE-AUTHORIZATION":
-            self.confirmed = True
-            try:
-                net = ipaddress.ip_network(self.target_ip, strict=False)
-                for ip in net:
-                    self.allowed.add(str(ip))
-                    if net.num_addresses > 1024:
-                        break  # safety cap
-            except ValueError:
-                self.allowed.add(self.target_ip)
-            console.print(f"[green]✓ Scope confirmed. Allowed: {len(self.allowed)} address(es).[/green]")
-            return True
-        console.print("[red]✗ Authorization not confirmed. Aborting.[/red]")
-        return False
-
-    def is_allowed(self, ip: str) -> bool:
-        if not self.confirmed:
-            return False
-        if ip in self.allowed:
-            return True
         try:
-            target = ipaddress.ip_address(ip)
-            for entry in self.allowed:
-                if target in ipaddress.ip_network(entry, strict=False):
-                    return True
-        except ValueError:
-            pass
-        return False
+            answer = input().strip()
+        except EOFError:
+            console.print("\n[red]No interactive confirmation received. Aborting.[/red]")
+            return False
+        if answer != "YES-I-HAVE-AUTHORIZATION":
+            console.print("[red]Authorization not confirmed. Aborting.[/red]")
+            return False
+        self.confirmed = True
+        console.print(
+            f"[green]Scope confirmed: {self.network.with_prefixlen} "
+            f"({self.network.num_addresses} address(es)).[/green]"
+        )
+        return True
 
-    def assert_allowed(self, ip: str) -> None:
-        if not self.is_allowed(ip):
-            raise PermissionError(f"[SCOPE VIOLATION] {ip} is NOT in confirmed scope.")
+    def is_allowed(self, value: str) -> bool:
+        """Return whether an IPv4 host or subnet is fully inside confirmed scope."""
+        if not self.confirmed or not isinstance(value, str):
+            return False
+        try:
+            if "/" in value:
+                candidate = ipaddress.ip_network(value.strip(), strict=False)
+                return (
+                    isinstance(candidate, ipaddress.IPv4Network)
+                    and candidate.subnet_of(self.network)
+                )
+            address = ipaddress.ip_address(value.strip())
+            return isinstance(address, ipaddress.IPv4Address) and address in self.network
+        except ValueError:
+            return False
+
+    def assert_allowed(self, value: str) -> None:
+        if not self.is_allowed(value):
+            raise PermissionError(
+                f"[SCOPE VIOLATION] {value!r} is not wholly inside confirmed scope "
+                f"{self.network.with_prefixlen}."
+            )

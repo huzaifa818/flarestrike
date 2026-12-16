@@ -1,44 +1,53 @@
-"""Phase 4 — Operator Gate. Tool yahan RUKTA hai."""
+"""Interactive operator review gate for candidate references."""
+
 from rich.console import Console
 from rich.table import Table
 
 console = Console()
 
-def present_and_select(matches: list[dict]) -> list[dict]:
+
+def present_and_select(matches: list[dict], input_fn=None) -> list[dict]:
     console.rule("[bold yellow]PHASE 4 — OPERATOR GATE[/bold yellow]")
     if not matches:
-        console.print("[red]✗ Koi exploit match nahi mila. Pipeline yahan ruk raha hai.[/red]")
+        console.print("[yellow]No candidate matches. Pipeline will continue without RC files.[/yellow]")
         return []
 
     table = Table(title="Candidate Exploits — manual verification required")
-    table.add_column("#", style="cyan")
-    table.add_column("Source")
-    table.add_column("Port")
-    table.add_column("Service")
-    table.add_column("Module / Path")
-    table.add_column("CVE / Title")
+    for column in ("#", "Source", "Host", "Port", "Service", "Module / Path", "CVE / Title"):
+        table.add_column(column)
 
-    for i, m in enumerate(matches, 1):
-        ident = m.get("module") or m.get("path") or "?"
-        cve = m.get("cve") or m.get("title") or ""
-        table.add_row(str(i), m["source"], str(m["port"]), m["service"], ident[:40], cve[:40])
-
+    for index, match in enumerate(matches, 1):
+        ident = match.get("module") or match.get("path") or "?"
+        label = match.get("cve") or match.get("title") or ""
+        table.add_row(
+            str(index), match.get("source", ""), match.get("host") or "-",
+            str(match.get("port", "")), match.get("service", ""),
+            str(ident)[:45], str(label)[:45],
+        )
     console.print(table)
     console.print(
-        "\n[bold yellow]Ye tool khud exploit NAHI karega.[/bold yellow]\n"
-        "Tumhe choose karna hai kaunsa verify karna hai.\n"
-        "Numbers comma-separated do (e.g. [green]1,3[/green]), ya [red]none[/red] likho:\n"
+        "\nNo exploit is run by FlareStrike. Select candidate numbers separated by commas, "
+        "or type 'none' to skip RC generation."
     )
-    sel = input(">>> ").strip()
-    if sel.lower() in ("", "none", "n", "no"):
+
+    read = input_fn or input
+    try:
+        answer = read(">>> ").strip().lower()
+    except EOFError:
+        console.print("[yellow]No selection received; skipping RC generation.[/yellow]")
         return []
-    selected = []
-    for tok in sel.split(","):
+    if answer in ("", "none", "n", "no"):
+        return []
+
+    selected_indices: list[int] = []
+    for token in answer.split(","):
         try:
-            idx = int(tok.strip()) - 1
-            if 0 <= idx < len(matches):
-                selected.append(matches[idx])
+            index = int(token.strip())
         except ValueError:
             continue
-    console.print(f"[green]✓ {len(selected)} exploit(s) selected for RC generation.[/green]")
+        if 1 <= index <= len(matches) and index not in selected_indices:
+            selected_indices.append(index)
+
+    selected = [matches[index - 1] for index in selected_indices]
+    console.print(f"[green]Selected {len(selected)} candidate(s) for manual review.[/green]")
     return selected
