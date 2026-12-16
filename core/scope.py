@@ -1,61 +1,75 @@
-"""
-FlareStrike scope controller.
-`--confirm-scope` flag ke bina tool start nahi hoga.
-Har active action is controller se guzarti hai.
+"""FlareStrike scope controller.
+
+--confirm-scope flag ke bina tool start nahi hoga. Har active action
+is controller se guzarti hai. Target sirf IP ya CIDR ho sakta hai.
 """
 import ipaddress
-import socket
 from dataclasses import dataclass, field
-from typing import Optional
+
 from rich.console import Console
 
 console = Console()
+
+MAX_HOSTS = 256
+
 
 @dataclass
 class Scope:
     target_ip: str
     confirmed: bool = False
     allowed: set = field(default_factory=set)
+    network: object = None
+
+    def _parse(self):
+        net = ipaddress.ip_network(self.target_ip, strict=False)
+        if net.num_addresses > MAX_HOSTS:
+            raise ValueError(
+                f"CIDR bohat bara hai ({net.num_addresses} addresses). "
+                f"Max {MAX_HOSTS} addresses allowed hain, chhota range do."
+            )
+        return net
 
     def confirm(self) -> bool:
         if self.confirmed:
             return True
+        try:
+            net = self._parse()
+        except ValueError as exc:
+            console.print(f"[red]✗ Invalid target: {exc}[/red]")
+            return False
         console.print(
             f"\n[bold yellow]SCOPE CONFIRMATION[/bold yellow]\n"
-            f"Target IP: [cyan]{self.target_ip}[/cyan]\n"
+            f"Target: [cyan]{self.target_ip}[/cyan] ({net.num_addresses} address(es))\n"
             f"Kya tumhare paas is target par testing ki [bold]written authorization[/bold] hai?\n"
             f"Type exactly [green]YES-I-HAVE-AUTHORIZATION[/green] to continue: ",
-            end=""
+            end="",
         )
-        answer = input().strip()
-        if answer == "YES-I-HAVE-AUTHORIZATION":
-            self.confirmed = True
-            try:
-                net = ipaddress.ip_network(self.target_ip, strict=False)
-                for ip in net:
-                    self.allowed.add(str(ip))
-                    if net.num_addresses > 1024:
-                        break  # safety cap
-            except ValueError:
-                self.allowed.add(self.target_ip)
-            console.print(f"[green]✓ Scope confirmed. Allowed: {len(self.allowed)} address(es).[/green]")
-            return True
-        console.print("[red]✗ Authorization not confirmed. Aborting.[/red]")
-        return False
+        if input().strip() != "YES-I-HAVE-AUTHORIZATION":
+            console.print("[red]✗ Authorization not confirmed. Aborting.[/red]")
+            return False
+        self.network = net
+        self.allowed = {str(ip) for ip in net}
+        self.confirmed = True
+        console.print(f"[green]✓ Scope confirmed. Allowed: {len(self.allowed)} address(es).[/green]")
+        return True
+
+    def hosts(self) -> list:
+        """Confirmed scope ke andar ke saare host IPs."""
+        if not self.confirmed or self.network is None:
+            return []
+        if self.network.num_addresses == 1:
+            return [str(self.network.network_address)]
+        return [str(ip) for ip in self.network.hosts()] or [str(self.network.network_address)]
 
     def is_allowed(self, ip: str) -> bool:
-        if not self.confirmed:
+        if not self.confirmed or self.network is None:
             return False
-        if ip in self.allowed:
-            return True
         try:
-            target = ipaddress.ip_address(ip)
-            for entry in self.allowed:
-                if target in ipaddress.ip_network(entry, strict=False):
-                    return True
+            if "/" in str(ip):
+                return ipaddress.ip_network(ip, strict=False).subnet_of(self.network)
+            return ipaddress.ip_address(ip) in self.network
         except ValueError:
-            pass
-        return False
+            return False
 
     def assert_allowed(self, ip: str) -> None:
         if not self.is_allowed(ip):
