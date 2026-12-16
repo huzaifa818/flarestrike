@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-FlareStrike is an operator-controlled IPv4 assessment pipeline for authorized targets. It performs port discovery, service fingerprinting, high/critical Nuclei checks, public exploit-reference matching, manual candidate selection, and JSON reporting.
+FlareStrike is an operator-controlled IPv4 assessment pipeline for authorized targets. It performs port discovery, service fingerprinting, high/critical Nuclei checks, public exploit-reference matching, manual candidate selection, and optional PDF reporting.
 
 **FlareStrike does not execute exploits.** Metasploit resource files are generated for manual inspection only. The tool does not capture a live session or prove exploitability automatically.
 
@@ -19,12 +19,12 @@ FlareStrike is an operator-controlled IPv4 assessment pipeline for authorized ta
 - Nuclei high/critical checks with intrusive tags excluded; generic TLS-only services are not mistaken for HTTP
 - Public exploit-reference matching (searchsploit + Metasploit module lookup), each unique service searched once
 - Operator gate: you select candidates, RC files are review-only and point at the specific host
-- Timestamped JSON reports with per-stage status and evidence records
+- Optional PDF report with `-o filename.pdf`, including per-stage status and evidence records
 - Self-update: `--update`
 
 ## Pipeline
 
-`Scope confirm (y) -> Masscan (or Nmap fallback) -> Nmap -sV -> Nuclei -> Exploit match -> Operator gate -> RC review file -> JSON report`
+`Scope confirm (y) -> Masscan (or Nmap fallback) -> Nmap -sV -> Nuclei -> Exploit match -> Operator gate -> RC review file -> PDF report (with -o)`
 
 ## Requirements
 
@@ -51,6 +51,7 @@ Install Python dependencies:
 
     python3 flarestrike.py --version
     python3 flarestrike.py -t 192.0.2.10 --confirm-scope
+    python3 flarestrike.py -t 192.0.2.10 --confirm-scope -o report.pdf
 
 A bounded IPv4 CIDR is also accepted, up to 1,024 addresses:
 
@@ -72,7 +73,11 @@ You do not need a second command to view progress or the final report path. Pres
 
 ## Output
 
-By default, artifacts are written to outputs/. Use --out-dir PATH to select another directory. Reports use timestamped names so repeated runs do not silently overwrite older reports. A completed scan with no open services still writes a report. Each report records per-stage status, so a skipped stage (for example nuclei not installed) is never mistaken for a check that ran and found nothing. Evidence JSON files are placeholders containing the generated RC text; they do not contain session proof unless an operator adds approved evidence manually.
+Use `-o filename.pdf` to save the scan report as a PDF with exactly that filename:
+
+    python3 flarestrike.py -t 192.0.2.10 --confirm-scope -o report.pdf
+
+A path works too, for example `-o reports/client-scan.pdf`; the parent folder is created automatically. The filename must end in `.pdf`. Without `-o`, results are shown in the terminal and no PDF report is saved. A completed scan with no open services still writes the requested PDF. Each report records per-stage status, so a skipped stage (for example nuclei not installed) is never mistaken for a check that ran and found nothing. Review-only RC files and evidence placeholders are written beside the requested PDF; without `-o`, they remain in `outputs/`. Evidence JSON files are placeholders containing the generated RC text; they do not contain session proof unless an operator adds approved evidence manually.
 
 ## Safety and scan behavior
 

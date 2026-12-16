@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Replaced `--out-dir` with `-o/--output filename.pdf`: the scan report is
+  saved as a PDF at the exact requested path. Without `-o`, no report file
+  is written and results stay in the terminal.
+
 ## 1.1.0 - 2026-12-16
 
 - Short `-t` flag for `--target`; scope confirmation is now a simple `y`/`Y`.

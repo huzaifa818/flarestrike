@@ -3,6 +3,7 @@
 
 import argparse
 import sys
+from pathlib import Path
 
 from rich.console import Console
 from rich.markup import escape
@@ -11,7 +12,7 @@ from rich.table import Table
 from core import updater
 from core.scope import Scope
 from modules import detection, evidence, exploit_match, fingerprint, msf_assist, operator_gate
-from reporters.json_report import write_report
+from reporters.pdf_report import write_pdf_report
 
 console = Console()
 __version__ = "1.1.0"
@@ -44,6 +45,7 @@ def parse_args(argv=None):
         epilog=(
             "Examples:\n"
             "  python3 flarestrike.py -t 192.0.2.10 --confirm-scope\n"
+            "  python3 flarestrike.py -t 192.0.2.10 --confirm-scope -o report.pdf\n"
             "  python3 flarestrike.py -t 192.0.2.0/28 --confirm-scope\n"
             "  python3 flarestrike.py --update"
         ),
@@ -56,14 +58,16 @@ def parse_args(argv=None):
         help="Required authorization confirmation flag",
     )
     parser.add_argument(
-        "--out-dir", default="outputs",
-        help="Directory for reports and evidence artifacts",
+        "-o", "--output", metavar="FILE.pdf",
+        help="Save the scan report as this PDF file (for example: -o report.pdf)",
     )
     parser.add_argument(
         "--update", action="store_true",
         help="Update FlareStrike to the latest version from GitHub, then exit",
     )
     args = parser.parse_args(argv)
+    if args.output and not args.output.lower().endswith(".pdf"):
+        parser.error("-o/--output filename must end in .pdf (for example: -o report.pdf)")
     if not args.update and not args.target:
         parser.error("-t/--target is required (or use --update)")
     return args
@@ -103,7 +107,7 @@ def print_scan_summary(
     table.add_row("Exploit candidates", str(len(matches)))
     table.add_row("Operator selections", str(len(selected)))
     table.add_row("Review-only RC files", str(len(rc_files)))
-    table.add_row("JSON report", escape(report_path))
+    table.add_row("PDF report", escape(report_path or "Not saved (use -o report.pdf)"))
     console.print()
     console.print(table)
 
@@ -174,25 +178,30 @@ def main(argv=None) -> int:
                 "error": "No open services to match.",
             }
 
-        rc_files = msf_assist.generate_rc(target, selected, args.out_dir) if selected else []
+        # RC/evidence artifacts sit beside the requested PDF. Without -o,
+        # keep the previous outputs/ artifact location but write no report.
+        artifact_dir = str(Path(args.output).expanduser().parent) if args.output else "outputs"
+        rc_files = msf_assist.generate_rc(target, selected, artifact_dir) if selected else []
         evidence_records = [
-            evidence.capture_rc_output(rc_file, target, args.out_dir)
+            evidence.capture_rc_output(rc_file, target, artifact_dir)
             for rc_file in rc_files
         ]
         evidence_paths = [record["path"] for record in evidence_records]
-        report_path = write_report(
-            target,
-            fp,
-            findings,
-            matches,
-            selected,
-            rc_files,
-            args.out_dir,
-            evidence_files=evidence_paths,
-            scope_confirmed=scope.confirmed,
-            stages=stages,
-            version=__version__,
-        )
+        report_path = ""
+        if args.output:
+            report_path = write_pdf_report(
+                args.output,
+                target,
+                fp,
+                findings,
+                matches,
+                selected,
+                rc_files,
+                evidence_files=evidence_paths,
+                scope_confirmed=scope.confirmed,
+                stages=stages,
+                version=__version__,
+            )
     except KeyboardInterrupt:
         console.print("\n[red]Interrupted by operator.[/red]")
         return 130
