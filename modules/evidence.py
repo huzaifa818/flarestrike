@@ -1,4 +1,5 @@
-"""Phase 6 — Evidence capture (session proof)."""
+"""Create a clearly labelled evidence placeholder for operator-supplied proof."""
+
 import json
 import re
 from datetime import datetime, timezone
@@ -9,33 +10,36 @@ from rich.console import Console
 console = Console()
 
 
-def _safe(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name))
+def capture_rc_output(
+    rc_file: str,
+    target_ip: str,
+    out_dir: str = "outputs",
+) -> dict:
+    """Preserve RC text and create a blank manual evidence field.
 
-
-def capture_rc_output(rc_file: str, target_ip: str, out_dir: str = "outputs") -> dict:
-    """RC file ka content preserve karke evidence skeleton banata hai.
-
-    Operator msfconsole run karne ke baad session proof is file mein
-    manually paste karta hai.
+    This does not capture a Metasploit session or claim that exploitation worked.
     """
-    console.rule("[bold cyan]PHASE 6 — Evidence Capture[/bold cyan]")
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    ev_path = out / f"evidence_{_safe(target_ip)}_{stamp}.json"
-    rc_text = Path(rc_file).read_text() if Path(rc_file).exists() else ""
-    ev = {
+    output_dir = Path(out_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    safe_target = re.sub(r"[^A-Za-z0-9_.-]+", "_", target_ip)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    evidence_path = output_dir / f"evidence_{safe_target}_{stamp}.json"
+
+    rc_path = Path(rc_file)
+    rc_text = rc_path.read_text(encoding="utf-8", errors="replace") if rc_path.is_file() else ""
+    evidence = {
         "target": target_ip,
-        "rc_file": rc_file,
+        "rc_file": str(rc_path),
         "rc_content": rc_text,
         "captured_at": stamp,
         "session_proof": "",
+        "status": "placeholder_only",
+        "operator_note": "No session was captured by FlareStrike. Add approved evidence manually.",
     }
-    ev_path.write_text(json.dumps(ev, indent=2))
-    ev["evidence_file"] = str(ev_path)
+    evidence_path.write_text(json.dumps(evidence, indent=2), encoding="utf-8")
     console.print(
-        "RC run karne ke baad msfconsole ka output is file mein paste karo:\n"
-        f"  [green]{ev_path}[/green]"
+        f"[yellow]Evidence placeholder created: {evidence_path}. "
+        "No session proof has been collected.[/yellow]"
     )
-    return ev
+    evidence["path"] = str(evidence_path)
+    return evidence

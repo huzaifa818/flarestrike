@@ -1,3 +1,7 @@
-outputs/
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+venv/
+.env
+outputs/
+.pytest_cache/

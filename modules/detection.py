@@ -1,69 +1,125 @@
-"""Phase 2 — Nuclei (non-intrusive) + CVE extraction."""
-import ipaddress
-import json
+"""Nuclei detection using an explicit, scope-checked target list."""
 
-from rich.console import Console
+import json
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from core.runner import require_binary, run
+from rich.console import Console
 
 console = Console()
+WEB_SERVICES = {"http", "https", "http-proxy", "ssl"}
 
 
-def _host(target_ip: str) -> str:
-    try:
-        return f"[{target_ip}]" if ipaddress.ip_address(target_ip).version == 6 else target_ip
-    except ValueError:
-        return target_ip
+def build_web_targets(target_ip: str, services: list[dict], scope) -> list[str]:
+    """Build deduplicated HTTP(S) URLs from discovered host/port pairs."""
+    targets: set[str] = set()
+    for service in services:
+        service_name = str(service.get("service", "")).lower()
+        if service_name not in WEB_SERVICES:
+            continue
+        host = service.get("host") or target_ip
+        if host == target_ip and "/" in target_ip:
+            raise ValueError("Service record is missing its discovered host address for a CIDR target.")
+        scope.assert_allowed(host)
+        try:
+            port = int(service["port"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not 1 <= port <= 65535:
+            continue
+        scheme = "https" if port in (443, 8443) or service_name in ("https", "ssl") else "http"
+        default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+        url = f"{scheme}://{host}" if default_port else f"{scheme}://{host}:{port}"
+        targets.add(url)
+    return sorted(targets)
 
 
-def detect(target_ip: str, services: list, scope) -> list:
+def detect(target_ip: str, services: list[dict], scope) -> list[dict]:
     scope.assert_allowed(target_ip)
-    require_binary("nuclei")
-    console.rule("[bold cyan]PHASE 2 — Vulnerability Detection[/bold cyan]")
-    findings = []
-    targets = []
-    for s in services:
-        name = (s.get("service") or "").lower()
-        if name in ("http", "https", "http-proxy", "ssl", "ssl/http", "https-alt"):
-            scheme = "https" if name.startswith(("https", "ssl")) or s["port"] in (443, 8443) else "http"
-            targets.append(f"{scheme}://{_host(target_ip)}:{s['port']}")
-    targets = sorted(set(targets))
+    targets = build_web_targets(target_ip, services, scope)
+    if not targets:
+        console.print("[dim]No in-scope web services; nuclei skipped.[/dim]")
+        return []
 
-    if targets:
-        console.print(f"[yellow]▸ nuclei — {len(targets)} web target(s), severity=critical,high[/yellow]")
+    nuclei = require_binary("nuclei")
+    console.rule("[bold cyan]PHASE 2 — Vulnerability Detection[/bold cyan]")
+    console.print(f"[yellow]Scanning {len(targets)} in-scope web target(s), high/critical only.[/yellow]")
+
+    # Nuclei -list accepts one URL per line; do not join URLs with commas.
+    target_file = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".txt",
+            prefix="flarestrike-targets-", delete=False
+        ) as handle:
+            target_file = Path(handle.name)
+            handle.write("\n".join(targets) + "\n")
+
         rc, out, err = run(
-            ["nuclei", "-target", ",".join(targets), "-severity", "critical,high",
-             "-etags", "dos,intrusive,fuzz", "-jsonl", "-silent", "-rate-limit", "50"],
+            [
+                nuclei, "-list", str(target_file),
+                "-severity", "critical,high",
+                "-exclude-tags", "dos,intrusive,fuzz",
+                "-no-interactsh",
+                "-jsonl", "-silent",
+                "-rate-limit", "10",
+                "-concurrency", "5",
+            ],
             timeout=2400,
         )
+        if rc != 0:
+            detail = (err or out).strip()[-1200:]
+            raise RuntimeError(f"nuclei failed with exit code {rc}. {detail}")
+
+        findings = []
         for line in out.splitlines():
             try:
-                findings.append(json.loads(line))
+                record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-    else:
-        console.print("[dim]No web ports — nuclei skipped.[/dim]")
+            if isinstance(record, dict):
+                matched = record.get("matched-at") or record.get("host")
+                if matched:
+                    host = urlsplit(matched).hostname or matched.split(":", 1)[0]
+                    scope.assert_allowed(host)
+                findings.append(record)
+    finally:
+        if target_file is not None:
+            target_file.unlink(missing_ok=True)
 
     cves = extract_cves(findings, services)
-    console.print(f"[green]✓ {len(findings)} nuclei findings, {len(cves)} CVE(s) referenced.[/green]")
+    console.print(
+        f"[green]Detection completed: {len(findings)} finding(s), "
+        f"{len(cves)} CVE reference(s).[/green]"
+    )
     return findings
 
 
-def extract_cves(findings: list, services: list) -> list:
-    cves, seen = [], set()
-    for f in findings:
-        info = f.get("info", {}) or {}
-        cve_ids = (info.get("classification", {}) or {}).get("cve-id") or []
-        if isinstance(cve_ids, str):
-            cve_ids = [c.strip() for c in cve_ids.split(",") if c.strip()]
-        for cid in cve_ids:
-            if cid not in seen:
-                seen.add(cid)
-                cves.append({
-                    "cve": cid,
+def extract_cves(findings: list[dict], services: list[dict]) -> list[dict]:
+    """Return deduplicated CVE metadata exposed by parsed Nuclei records."""
+    cves: list[dict] = []
+    seen: set[str] = set()
+    for finding in findings:
+        info = finding.get("info") or {}
+        classification = info.get("classification") or {}
+        values = classification.get("cve-id") or []
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, list):
+            continue
+        for cve_id in values:
+            if not isinstance(cve_id, str) or cve_id in seen:
+                continue
+            seen.add(cve_id)
+            cves.append(
+                {
+                    "cve": cve_id,
                     "name": info.get("name"),
                     "severity": info.get("severity"),
-                    "matched_at": f.get("matched-at"),
-                    "template": f.get("template-id"),
-                })
+                    "matched_at": finding.get("matched-at"),
+                    "template": finding.get("template-id"),
+                }
+            )
     return cves
